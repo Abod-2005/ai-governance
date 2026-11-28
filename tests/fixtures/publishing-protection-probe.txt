@@ -1,1 +1,1 @@
-Synthetic fixture for fork-only test protection verification.
+Synthetic fixture changed by the candidate to verify that the gate rejects it.
