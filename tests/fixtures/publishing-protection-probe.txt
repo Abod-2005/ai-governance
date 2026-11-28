@@ -1,0 +1,1 @@
+Synthetic fixture for fork-only test protection verification.
