@@ -394,51 +394,46 @@ const COMMANDS = {
         const results = [];
         for (const stack of stacks) {
           const command = stack[commandKey];
-          if (!command) continue;
-
           const name = `${label} (${stack.name})`;
-          console.log(`\n[STAGE ${stage}/9] Running ${name}...`);
-          const outcome = runStage(name, command.cmd, command.args, process.cwd());
+          console.log(`\n[STAGE ${stage}/9] ${name}...`);
+          const outcome = command
+            ? runStage(name, command.cmd, command.args, process.cwd())
+            : {
+                status: GateStatus.NOT_CONFIGURED,
+                message: key === "test_suite" ? (stack.missingDepsMessage ?? missingMessage) : missingMessage,
+              };
           const message =
             outcome.status === GateStatus.NOT_CONFIGURED ? `${name}: ${outcome.message}` : outcome.message;
           const gate = evaluateGate(key, { ...outcome, message }, policy);
-          results.push(gate);
+          results.push({
+            gate,
+            component: {
+              name: stack.name,
+              type: stack.type,
+              status: outcome.status,
+              policyStatus: gate.status,
+              blocking: gate.blocking,
+              message: gate.message,
+            },
+          });
           if (!outcome.passed) console.log(`\n${gate.message}`);
         }
 
-        if (results.length === 0) {
-          const details =
-            key === "test_suite"
-              ? stacks
-                  .filter((stack) => stack.missingDepsMessage)
-                  .map((stack) => `${stack.name}: ${stack.missingDepsMessage}`)
-                  .join("; ")
-              : "";
-          const gate = evaluateGate(
-            key,
-            {
-              status: GateStatus.NOT_CONFIGURED,
-              message: details ? `${missingMessage} (${details})` : missingMessage,
-            },
-            policy,
-          );
-          console.log(`\n${gate.message}`);
-          results.push(gate);
-        }
-
+        const evaluated = results.map(({ gate }) => gate);
         const result =
-          results.find((gate) => gate.blocking) ??
-          results.find((gate) => gate.status === GateStatus.REQUIRES_REVIEW) ??
-          results.find((gate) => gate.status === GateStatus.SKIPPED && gate.message.includes("[WARN]")) ??
-          results.find((gate) => gate.status === GateStatus.PASSED) ??
-          results[0];
+          evaluated.find((gate) => gate.blocking) ??
+          evaluated.find((gate) => gate.status === GateStatus.REQUIRES_REVIEW) ??
+          evaluated.find((gate) => gate.status === GateStatus.SKIPPED && gate.message.startsWith("[WARN]")) ??
+          evaluated.find((gate) => gate.status === GateStatus.SKIPPED) ??
+          evaluated[0];
 
         gateResults.push({
           key,
           name: policy.gates[key].name,
           required: policy.gates[key].required,
           ...result,
-          message: results.map((gate) => gate.message).join(" / "),
+          message: evaluated.map((gate) => gate.message).join(" / "),
+          components: results.map(({ component }) => component),
         });
       }
 
@@ -493,7 +488,7 @@ const COMMANDS = {
       console.log(`================================================================`);
 
       if (verdict.verdict === "REJECTED") {
-        console.error(`\n[FAIL] GOVERNANCE FAILED: One or more required policy gates failed!`);
+        console.error(`\n[FAIL] GOVERNANCE FAILED: ${verdict.summary}`);
         console.error(`       Fix violations before committing or pushing code.\n`);
         process.exit(1);
       } else if (verdict.verdict === "REQUIRES_REVIEW") {

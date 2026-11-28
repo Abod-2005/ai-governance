@@ -67,6 +67,67 @@ import {
 
 describe("Governance Core Integration Tests", () => {
   describe("Multi-stack CLI verdict", () => {
+    test("records a missing required PHP runner alongside a passing Node runner", () => {
+      const projectRoot = mkdtempSync(join(tmpdir(), "gov-missing-runner-"));
+      const cliPath = fileURLToPath(new URL("../../bin/governance.mjs", import.meta.url));
+      try {
+        writeFileSync(join(projectRoot, "composer.json"), "{}");
+        writeFileSync(
+          join(projectRoot, "package.json"),
+          JSON.stringify({ scripts: { test: "node --version" } }),
+        );
+        const result = spawnSync(process.execPath, [cliPath, "check", "--profile=standard"], {
+          cwd: projectRoot,
+          stdio: "inherit",
+        });
+        const verdict = loadLatestVerdict(projectRoot);
+        const gate = verdict.gates.find(({ key }) => key === "test_suite");
+        assert.equal(gate.status, GateStatus.FAILED, gate.message);
+        assert.deepEqual(
+          gate.components.map(({ type, status, blocking }) => [type, status, blocking]),
+          [
+            ["php", GateStatus.NOT_CONFIGURED, true],
+            ["node", GateStatus.PASSED, false],
+          ],
+        );
+        assert.equal(verdict.verdict, "REJECTED");
+        assert.equal(result.status, 1);
+      } finally {
+        rmSync(projectRoot, { recursive: true, force: true });
+      }
+    });
+
+    test("keeps missing warnings separate from messages and preserves report rows", () => {
+      const projectRoot = mkdtempSync(join(tmpdir(), "gov-verdict-audit-"));
+      try {
+        const policy = { profile: "standard", fail_on_warning: true };
+        const gate = {
+          key: "formatting",
+          name: "Formatting",
+          required: false,
+          passed: true,
+          blocking: false,
+          status: GateStatus.SKIPPED,
+          message: "[INFO] skipped [WARN] in filename\nsecond | detail",
+        };
+        const first = generateVerdict(
+          { gateResults: [gate], policy, stacks: [], startTime: Date.now() },
+          projectRoot,
+        );
+        assert.equal(first.verdict, "APPROVED");
+        const report = readFileSync(join(projectRoot, ".governance/evidence/report.md"), "utf8");
+        assert.ok(report.includes("filename<br>second \\| detail"));
+        gate.message = "[WARN] Missing formatter";
+        const second = generateVerdict(
+          { gateResults: [gate], policy, stacks: [], startTime: Date.now() },
+          projectRoot,
+        );
+        assert.equal(second.verdict, "REJECTED");
+      } finally {
+        rmSync(projectRoot, { recursive: true, force: true });
+      }
+    });
+
     for (const failingStack of ["PHP Package", "Node.js / TypeScript"]) {
       test(
         `rejects a required test failure in ${failingStack}`,

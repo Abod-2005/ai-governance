@@ -58,7 +58,7 @@ export function generateVerdict({ gateResults, policy, stacks, startTime }, proj
   const warningGates = gateResults.filter(
     (g) =>
       g.status === GateStatus.REQUIRES_REVIEW ||
-      (g.passed && g.status === GateStatus.SKIPPED && g.message?.includes("[WARN]")),
+      (g.passed && g.status === GateStatus.SKIPPED && g.message?.startsWith("[WARN]")),
   );
 
   let overallVerdict = "APPROVED";
@@ -66,7 +66,10 @@ export function generateVerdict({ gateResults, policy, stacks, startTime }, proj
 
   if (failedGates.length > 0) {
     overallVerdict = "REJECTED";
-    summaryReason = `${failedGates.length} required verification gate(s) failed: ${failedGates.map((g) => g.name || g.key).join(", ")}`;
+    summaryReason = `${failedGates.length} blocking verification gate(s) failed: ${failedGates.map((g) => g.name || g.key).join(", ")}`;
+  } else if (policy.fail_on_warning && warningGates.length > 0) {
+    overallVerdict = "REJECTED";
+    summaryReason = `Policy rejects warnings from: ${warningGates.map((g) => g.name || g.key).join(", ")}`;
   } else if (warningGates.length > 0 || policy.profile === "lenient") {
     overallVerdict = "REQUIRES_REVIEW";
     summaryReason =
@@ -114,6 +117,7 @@ export function generateVerdict({ gateResults, policy, stacks, startTime }, proj
       passed: g.passed,
       blocking: g.blocking,
       message: g.message || "",
+      ...(g.components ? { components: g.components } : {}),
     })),
   };
 
@@ -260,11 +264,18 @@ export function generateReportMarkdown(verdict) {
     REQUIRES_REVIEW: "[VERDICT: REQUIRES REVIEW]",
   };
 
+  const tableCell = (value) =>
+    String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll("|", "\\|")
+      .replace(/\r?\n/g, "<br>");
   const gateRows = verdict.gates
     .map((g) => {
       const statusBadge = getGateBadge(g);
       const requiredStr = g.required ? "Required" : "Optional";
-      return `| ${statusBadge} ${g.name} | ${requiredStr} | ${g.status} | ${g.message.replace(/\|/g, "\\|")} |`;
+      return `| ${statusBadge} ${tableCell(g.name)} | ${requiredStr} | ${g.status} | ${tableCell(g.message)} |`;
     })
     .join("\n");
 

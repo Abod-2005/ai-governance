@@ -324,7 +324,7 @@ export function evaluateGate(gateKey, result, policy = DEFAULT_POLICY) {
   if (status === GateStatus.SKIPPED || status === GateStatus.NOT_CONFIGURED) {
     const onMissing = gateConfig.on_missing || (gateConfig.required ? "fail" : "skip");
 
-    if (gateConfig.required && onMissing === "fail") {
+    if (onMissing === "fail") {
       return {
         passed: false,
         blocking: true,
