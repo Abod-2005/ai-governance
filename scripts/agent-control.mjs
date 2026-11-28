@@ -7,10 +7,10 @@
  * @license MIT
  */
 
-import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { matchesGlob, relative, resolve } from "node:path";
 import { getGovernanceStateDir } from "./state-guardian.mjs";
+import { getProjectPath, isProjectTest, readGitText } from "./file-protection.mjs";
 
 /**
  * Default agent governance contract defining immutable boundaries.
@@ -23,13 +23,24 @@ export const DEFAULT_AGENT_CONTRACT = {
     ".governance/policy.json",
     ".governance/authorized-approvers.json",
     ".governance/agent-contract.json",
+    ".governance/stacks.json",
+    ".governance/project-policy.json",
+    "governance-dependencies.json",
+    "**/governance-dependencies.json",
+    ".git/",
+    "AGENTS.md",
+    ".agents/hooks/",
+    "scripts/check-protected-diff.mjs",
     ".governance/keys/",
+    ".github/workflows/",
+    "docs/foundation/02-spec.md",
     "docs/standards/dependencies.md",
     "docs/foundation/adr/",
     "docs/foundation/01-ambiguity.md",
     "LICENSE",
     "LICENSE.md",
   ],
+  testPaths: [],
   forbiddenActions: {
     deleteTestFiles: true,
     modifyExistingAdrs: true,
@@ -76,8 +87,18 @@ export function loadAgentContract(projectRoot = process.cwd()) {
       throw new Error(`[Fail-Closed] Agent Contract at ${contractPath} must be a valid JSON object.`);
     }
 
-    if (custom.protectedPaths && !Array.isArray(custom.protectedPaths)) {
+    if (
+      custom.protectedPaths !== undefined &&
+      (!Array.isArray(custom.protectedPaths) ||
+        custom.protectedPaths.some((path) => typeof path !== "string" || !path))
+    ) {
       throw new Error(`[Fail-Closed] Agent Contract: protectedPaths must be an array of string paths.`);
+    }
+    if (
+      custom.testPaths !== undefined &&
+      (!Array.isArray(custom.testPaths) || custom.testPaths.some((path) => typeof path !== "string" || !path))
+    ) {
+      throw new Error("[Fail-Closed] Agent Contract: testPaths must be an array of glob patterns.");
     }
 
     if (
@@ -144,7 +165,7 @@ export function isPathProtected(relPath, protectedPaths = DEFAULT_AGENT_CONTRACT
       if (norm.startsWith(normPattern) || norm === normPattern.slice(0, -1)) {
         return pattern;
       }
-    } else if (norm === normPattern) {
+    } else if (norm === normPattern || (normPattern.includes("*") && matchesGlob(norm, normPattern))) {
       return pattern;
     }
   }
@@ -167,29 +188,28 @@ export function auditAgentChanges(projectRoot = process.cwd(), _options = {}) {
 
   let gitStatusOutput = "";
   try {
-    gitStatusOutput = execSync("git status --porcelain", {
-      cwd: projectRoot,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    gitStatusOutput = readGitText(projectRoot, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--no-renames",
+      "--untracked-files=all",
+    ]);
   } catch {
-    // Outside git or git error
+    const gitWorkspace = existsSync(resolve(projectRoot, ".git"));
     return {
-      passed: true,
-      violations: [],
-      warnings: ["[WARN] Not in a git repository or git command unavailable."],
+      passed: !gitWorkspace,
+      violations: gitWorkspace ? ["[FAIL] Cannot inspect Git changes in the project."] : [],
+      warnings: gitWorkspace ? [] : ["[WARN] Not in a git repository or git command unavailable."],
       auditedFiles: [],
     };
   }
 
-  const lines = gitStatusOutput
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const lines = gitStatusOutput.split("\0").filter(Boolean);
 
   for (const line of lines) {
     const statusCode = line.slice(0, 2).trim();
-    const filePath = line.slice(2).trim();
+    const filePath = line.slice(3);
     auditedFiles.push(filePath);
 
     // 1. Check Protected Paths Violation
@@ -200,19 +220,9 @@ export function auditAgentChanges(projectRoot = process.cwd(), _options = {}) {
       );
     }
 
-    // 2. Check Test Deletions Violation
-    if (contract.forbiddenActions.deleteTestFiles && (statusCode === "D" || statusCode === "MD")) {
-      const isTestFile =
-        filePath.startsWith("test/") ||
-        filePath.startsWith("tests/") ||
-        filePath.includes(".test.") ||
-        filePath.includes(".spec.");
-
-      if (isTestFile) {
-        violations.push(
-          `[FORBIDDEN ACTION] Agent attempted to delete test file "${filePath}". Deleting test coverage is strictly prohibited.`,
-        );
-      }
+    // Keep additions possible while requiring review of edits to existing tests.
+    if (statusCode !== "??" && !statusCode.startsWith("A") && isProjectTest(filePath, contract.testPaths)) {
+      violations.push(`[PROTECTED TEST] Existing test "${filePath}" changed. Human sign-off is required.`);
     }
 
     // 3. Check ADR modifications (Existing ADRs are immutable)
@@ -316,30 +326,11 @@ export function loadApprovedDependencyNames(projectRoot = process.cwd()) {
   }
 
   try {
-    let content = "";
-    // Root-of-trust check: if docs/standards/dependencies.md has uncommitted modifications,
-    // prevent agent from self-authorizing new dependencies! Load authoritative content from HEAD.
-    try {
-      const relPath = normalizeRelPath(depsPath.replace(resolve(projectRoot), ""));
-      const isModified =
-        execSync(`git status --porcelain -- "${relPath}"`, {
-          cwd: projectRoot,
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-        }).trim().length > 0;
-
-      if (isModified) {
-        content = execSync(`git show HEAD:"${relPath}"`, {
-          cwd: projectRoot,
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-        });
-      } else {
-        content = readFileSync(depsPath, "utf8");
-      }
-    } catch {
-      content = readFileSync(depsPath, "utf8");
-    }
+    const relPath = normalizeRelPath(relative(projectRoot, depsPath));
+    const inGit = existsSync(resolve(projectRoot, ".git"));
+    const content = inGit
+      ? readGitText(projectRoot, ["show", `HEAD:${relPath}`])
+      : readFileSync(depsPath, "utf8");
 
     const names = content
       .split("\n")
@@ -367,7 +358,16 @@ export function canAgentExecuteAction(action, targetPath, context = {}) {
 
   // 1. Check Protected Paths
   if (action === "write" || action === "modify" || action === "delete") {
-    const protectedMatch = isPathProtected(targetPath, contract.protectedPaths);
+    const target = getProjectPath(projectRoot, targetPath);
+    if (!target)
+      return {
+        allowed: false,
+        reason: "File edit target is outside the project.",
+        rule: "workspaceBoundary",
+      };
+    const protectedMatch =
+      isPathProtected(target.path, contract.protectedPaths) ??
+      isPathProtected(target.canonical, contract.protectedPaths);
     if (protectedMatch) {
       return {
         allowed: false,
@@ -375,17 +375,22 @@ export function canAgentExecuteAction(action, targetPath, context = {}) {
         rule: `protectedPaths:${protectedMatch}`,
       };
     }
+    if (
+      existsSync(target.absolute) &&
+      [target.path, target.canonical].some((path) => isProjectTest(path, contract.testPaths))
+    ) {
+      return {
+        allowed: false,
+        reason: `Existing test "${target.path}" is protected. Human sign-off is required.`,
+        rule: "testProtection",
+      };
+    }
   }
 
   // 2. Check Test Deletions
   if (action === "delete" && contract.forbiddenActions.deleteTestFiles) {
     const norm = normalizeRelPath(targetPath);
-    if (
-      norm.startsWith("test/") ||
-      norm.startsWith("tests/") ||
-      norm.includes(".test.") ||
-      norm.includes(".spec.")
-    ) {
+    if (isProjectTest(norm, contract.testPaths)) {
       return {
         allowed: false,
         reason: `Deleting test file "${targetPath}" is strictly prohibited by agent contract.`,

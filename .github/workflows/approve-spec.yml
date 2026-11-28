@@ -24,6 +24,7 @@ permissions:
 
 jobs:
   approve:
+    if: github.ref == 'refs/heads/main'
     name: Human Spec Approval Boundary
     runs-on: ubuntu-latest
     environment: governance-approval

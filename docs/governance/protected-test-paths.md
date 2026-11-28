@@ -1,0 +1,5 @@
+# Test and protected-file rules
+
+The agent gateway and file-edit hook protect existing tests across common stack layouts. Add repository-relative test globs through `testPaths` in `.governance/agent-contract.json` and protected paths through `protectedPaths`. New tests can be added. Existing tests require human authorization to modify.
+
+The protected-diff workflow executes code from the target base and reads candidate revisions as Git objects. It uses read-only token permissions and avoids persisting checkout credentials. It checks the changed paths independently of local hooks and agent choice. Configure the resulting check in the repository's merge rules. Keep execution credentials scoped and use OS access controls where an agent must be prevented from writing outside its permissions. Local hooks and generated agent instructions are application checks. A Git workspace obtains its dependency approval names from HEAD, so edits to the local approval document do not authorize agent actions.

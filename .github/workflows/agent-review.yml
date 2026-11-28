@@ -1,18 +1,18 @@
-# An agent reviews every pull request and comments. It never pushes, merges or approves.
-# Check input names against the action's README before using: they change between versions.
+# Run candidate checks with read-only access. Publishing reviews requires a separate trusted job.
 name: agent-review
 on:
   pull_request:
     types: [opened, synchronize]
 permissions:
   contents: read
-  pull-requests: write # to comment; nothing else
 jobs:
   review:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - name: Run AI Agent Reviewer
         run: |
           echo "Executing AI Agent Reviewer from .agents/agents/reviewer.md"
