@@ -2,8 +2,8 @@
   "version": "1.0.0",
   "verdict": "APPROVED",
   "summary": "All active verification gates passed",
-  "timestamp": "2026-11-28T11:34:51.021Z",
-  "durationMs": 54187,
+  "timestamp": "2026-11-29T06:53:12.957Z",
+  "durationMs": 96926,
   "environment": {
     "platform": "win32",
     "nodeVersion": "v24.18.0",
@@ -13,8 +13,8 @@
     "isGit": true,
     "userName": "Muath R Abu Ouda",
     "userEmail": "muathrabuouda@hotmail.com",
-    "commitSha": "389dc505b2ba60dd22315bd859abb2c9f4ffc88e",
-    "treeHash": "345ca1a9e956be92b7b496dac813a81fe74fab31",
+    "commitSha": "ce1d96ce4b3eabd9b3a743b86becb3819b6c9f08",
+    "treeHash": "847685cb15fd87be43939e31ce1bc93302062af8",
     "signatureStatus": "G",
     "signerName": "Muath R Abu Ouda <muathrabuouda@hotmail.com>",
     "signerKey": "173E65E275BE3CD344241ECC0F2E74E6E851065E",
@@ -116,13 +116,13 @@
   ],
   "contentDigest": {
     "algorithm": "sha256",
-    "value": "c042c83fd959385adecf7ac3ff466b2b75a0772c39a86eda22be3017d7a5bae7"
+    "value": "201745110f826dc7fa85286792cee3c9119fac29002c3f8d75ba7796c7b61866"
   },
   "gitAttestation": {
     "isGit": true,
     "author": "Muath R Abu Ouda <muathrabuouda@hotmail.com>",
-    "commitSha": "389dc505b2ba60dd22315bd859abb2c9f4ffc88e",
-    "treeHash": "345ca1a9e956be92b7b496dac813a81fe74fab31",
+    "commitSha": "ce1d96ce4b3eabd9b3a743b86becb3819b6c9f08",
+    "treeHash": "847685cb15fd87be43939e31ce1bc93302062af8",
     "commitSignatureStatus": "G",
     "commitSignerName": "Muath R Abu Ouda <muathrabuouda@hotmail.com>",
     "commitSignerKey": "173E65E275BE3CD344241ECC0F2E74E6E851065E",
@@ -130,12 +130,12 @@
     "verified": true
   },
   "evidenceAttestation": {
-    "signed": false,
-    "type": "pending_signature",
-    "signatureFile": null,
-    "verified": false,
-    "signerKey": null,
-    "description": "Unsigned (New verdict generated. Run 'governance evidence:sign' to cryptographically attest)"
+    "scheme": "rfc4880-detached-openpgp",
+    "signatureFile": "verdict.json.asc",
+    "contentDigestAlgorithm": "sha256",
+    "contentDigest": "201745110f826dc7fa85286792cee3c9119fac29002c3f8d75ba7796c7b61866",
+    "status": "detached_signature_present",
+    "verifier": "governance evidence:verify"
   },
   "digitalProof": {
     "type": "git-commit-gpg",
@@ -146,5 +146,5 @@
     "signerFingerprint": "173E65E275BE3CD344241ECC0F2E74E6E851065E",
     "verified": true
   },
-  "signature": "c042c83fd959385adecf7ac3ff466b2b75a0772c39a86eda22be3017d7a5bae7"
+  "signature": "201745110f826dc7fa85286792cee3c9119fac29002c3f8d75ba7796c7b61866"
 }
