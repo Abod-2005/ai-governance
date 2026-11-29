@@ -163,60 +163,55 @@ export function generateVerdict({ gateResults, policy, stacks, startTime }, proj
   const reportPath = resolve(evidenceDir, "report.md");
   const sigAscPath = resolve(evidenceDir, "verdict.json.asc");
 
-  // Step 1: Write initial raw verdict payload to disk
+  // Step 1: Initialize fixed attestation protocol declaration before writing to disk
+  // Declares the cryptographic proof scheme (RFC 4880 detached OpenPGP) without circular mutation.
+  verdict.evidenceAttestation = {
+    scheme: "rfc4880-detached-openpgp",
+    signatureFile: "verdict.json.asc",
+    contentDigestAlgorithm: "sha256",
+    contentDigest: verdict.contentDigest.value,
+    status: existsSync(sigAscPath) ? "detached_signature_present" : "detached_signature_pending",
+    verifier: "governance evidence:verify",
+  };
+
+  // Step 2: Write canonical verdict payload to disk
   writeFileSync(verdictPath, JSON.stringify(verdict, null, 2), "utf8");
 
-  // Step 2: Post-write verification - check whether any existing detached signature matches the new file
-  // Step 2: Detached Evidence Signature Evaluation
-  // If verdict.json is regenerated, any detached signature must be validated against the NEW file content.
-  // If the signature is missing or does not match this regenerated verdict, mark as unsigned/pending_signature
-  // cleanly without corrupting report with raw failure traces.
+  // Step 3: Detached Signature Validation
+  // If an existing signature file is present, test if it matches the newly generated file.
+  // If stale or invalid, delete it to maintain fail-closed integrity.
   if (existsSync(sigAscPath)) {
     const sigVerification = verifyEvidenceSignature(projectRoot);
-    if (sigVerification.verified) {
-      verdict.evidenceAttestation = {
-        signed: true,
-        type: "detached-gpg",
-        signatureFile: "verdict.json.asc",
-        verified: true,
-        signerKey: sigVerification.signerKey,
-        description: `Cryptographically verified via detached GPG signature (key: ${sigVerification.signerKey})`,
-      };
-      writeFileSync(verdictPath, JSON.stringify(verdict, null, 2), "utf8");
-    } else {
-      // Signature exists but is stale or invalid for the newly generated verdict file.
-      // Remove the stale .asc file to maintain fail-closed integrity until signed again.
+    if (!sigVerification.verified) {
       try {
         unlinkSync(sigAscPath);
       } catch {
         // Ignore unlink error
       }
-      verdict.evidenceAttestation = {
-        signed: false,
-        type: "pending_signature",
-        signatureFile: null,
-        verified: false,
-        signerKey: null,
-        description:
-          "Unsigned (New verdict generated. Run 'governance evidence:sign' to cryptographically attest)",
-      };
-      writeFileSync(verdictPath, JSON.stringify(verdict, null, 2), "utf8");
+      verdict.evidenceAttestation.status = "detached_signature_pending";
     }
-  } else {
-    verdict.evidenceAttestation = {
-      signed: false,
-      type: "content_digest_only",
-      signatureFile: null,
-      verified: false,
-      signerKey: null,
-      description:
-        "Content digest only (SHA-256). Run 'governance evidence:sign' for GPG detached attestation",
-    };
-    writeFileSync(verdictPath, JSON.stringify(verdict, null, 2), "utf8");
   }
 
-  // Step 3: Generate Human-Readable Markdown Report
-  const reportMarkdown = generateReportMarkdown(verdict);
+  // Step 4: Generate Human-Readable Markdown Report reflecting dynamic verified status
+  const currentVerification = verifyEvidenceSignature(projectRoot);
+  const reportVerdict = {
+    ...verdict,
+    liveAttestation: currentVerification.verified
+      ? {
+          signed: true,
+          verified: true,
+          signerKey: currentVerification.signerKey,
+          description: `Cryptographically verified via detached GPG signature (key: ${currentVerification.signerKey})`,
+        }
+      : {
+          signed: false,
+          verified: false,
+          signerKey: null,
+          description:
+            "Unsigned (New verdict generated. Run 'governance evidence:sign' to cryptographically attest)",
+        },
+  };
+  const reportMarkdown = generateReportMarkdown(reportVerdict);
   writeFileSync(reportPath, reportMarkdown, "utf8");
 
   return verdict;
@@ -279,7 +274,7 @@ export function generateReportMarkdown(verdict) {
         ? "Unsigned"
         : `Status ${sigStatus}`;
 
-  const evidenceAttest = verdict.evidenceAttestation || {};
+  const evidenceAttest = verdict.liveAttestation || verdict.evidenceAttestation || {};
   const evidenceSigDescription = evidenceAttest.signed
     ? `Verified (${evidenceAttest.description})`
     : `Unsigned (${evidenceAttest.description || "SHA-256 Digest Only"})`;
@@ -329,7 +324,7 @@ _Generated automatically by AI Governance Platform — "No code without proof"_
 }
 
 /**
- * Loads latest verdict from project if exists.
+ * Loads latest verdict from project if exists and enriches with real-time verification.
  * @param {string} [projectRoot]
  * @returns {object|null}
  */
@@ -337,7 +332,22 @@ export function loadLatestVerdict(projectRoot = process.cwd()) {
   const verdictPath = resolve(projectRoot, ".governance", "evidence", "verdict.json");
   if (existsSync(verdictPath)) {
     try {
-      return JSON.parse(readFileSync(verdictPath, "utf8"));
+      const data = JSON.parse(readFileSync(verdictPath, "utf8"));
+      const sigVerification = verifyEvidenceSignature(projectRoot);
+      data.liveAttestation = sigVerification.verified
+        ? {
+            signed: true,
+            verified: true,
+            signerKey: sigVerification.signerKey,
+            description: `Cryptographically verified via detached GPG signature (key: ${sigVerification.signerKey})`,
+          }
+        : {
+            signed: false,
+            verified: false,
+            signerKey: null,
+            description: "Unsigned (Detached signature missing or invalid)",
+          };
+      return data;
     } catch {
       return null;
     }
@@ -366,6 +376,7 @@ export function formatVerdictTerminal(verdict) {
     `Signer:      ${verdict.attestation?.userName || "Unknown"} <${verdict.attestation?.userEmail || "unknown"}>`,
     `Commit:      ${verdict.attestation?.commitSha ? verdict.attestation.commitSha.slice(0, 10) : "N/A"}`,
     `Signature:   ${verdict.signature}`,
+    `Attestation: ${verdict.liveAttestation?.description || verdict.evidenceAttestation?.scheme || "N/A"}`,
     `Evidence:    .governance/evidence/verdict.json`,
     `Report:      .governance/evidence/report.md`,
     `================================================================\n`,
