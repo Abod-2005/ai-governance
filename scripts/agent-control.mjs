@@ -23,6 +23,7 @@ export const DEFAULT_AGENT_CONTRACT = {
     ".governance/policy.json",
     ".governance/authorized-approvers.json",
     ".governance/agent-contract.json",
+    ".governance/evidence/agent-execution.log",
     ".governance/keys/",
     "docs/standards/dependencies.md",
     "docs/foundation/adr/",
@@ -172,12 +173,13 @@ export function auditAgentChanges(projectRoot = process.cwd(), _options = {}) {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
-  } catch {
-    // Outside git or git error
+  } catch (err) {
+    // Fail-Closed: git execution failure prevents verification of agent changes
+    const msg = `[Fail-Closed] Unable to execute git status in "${projectRoot}": ${err.message || "Not a valid git repository"}. Boundary audit cannot be validated.`;
     return {
-      passed: true,
-      violations: [],
-      warnings: ["[WARN] Not in a git repository or git command unavailable."],
+      passed: false,
+      violations: [msg],
+      warnings: [],
       auditedFiles: [],
     };
   }
@@ -250,7 +252,14 @@ export function auditAgentChanges(projectRoot = process.cwd(), _options = {}) {
     }
 
     // 5. Enforce Gateway Execution Layer (Fail-closed on unlogged bypass)
-    if (contract.enforceGateway && (statusCode === "M" || statusCode === "A" || statusCode === "??")) {
+    if (
+      contract.enforceGateway &&
+      (statusCode === "M" ||
+        statusCode === "A" ||
+        statusCode === "??" ||
+        statusCode === "D" ||
+        statusCode === "MD")
+    ) {
       const logFile = resolve(projectRoot, ".governance", "evidence", "agent-execution.log");
       let isLogged = false;
       const normFile = normalizeRelPath(filePath);
@@ -283,11 +292,11 @@ export function auditAgentChanges(projectRoot = process.cwd(), _options = {}) {
       }
       if (!isLogged && contract.strictMode) {
         violations.push(
-          `[GATEWAY VIOLATION] Modification to "${filePath}" was performed without an authorized gateway record. Direct changes outside 'governance exec' are prohibited in strict mode.`,
+          `[GATEWAY VIOLATION] Operation on "${filePath}" (status: ${statusCode}) was performed without an authorized gateway record. Direct changes or deletions outside 'governance exec' are prohibited in strict mode.`,
         );
       } else if (!isLogged) {
         warnings.push(
-          `[GATEWAY NOTICE] Modification to "${filePath}" was performed without recorded gateway action. Ensure modifications route through 'governance exec'.`,
+          `[GATEWAY NOTICE] Operation on "${filePath}" was performed without recorded gateway action. Ensure modifications route through 'governance exec'.`,
         );
       }
     }

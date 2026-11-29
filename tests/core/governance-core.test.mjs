@@ -49,12 +49,14 @@ import {
   initAgentContract,
   isPathProtected,
   loadAgentContract,
+  auditAgentChanges,
 } from "../../scripts/agent-control.mjs";
 import {
   executeAgentAction,
   interceptShellCommand,
   getAgentExecutionHistory,
   getAgentExecutionLogPath,
+  verifyGatewayEnforcement,
 } from "../../scripts/gateway.mjs";
 import {
   parseUgaritVersion,
@@ -1363,10 +1365,8 @@ test("Story 1 [AC-1.2] invalid actor denied", () => {});
 
         assert.ok(v);
         // Stale signature must be purged to maintain fail-closed integrity
-        assert.equal(v.evidenceAttestation.signed, false);
-        assert.equal(v.evidenceAttestation.verified, false);
-        assert.equal(v.evidenceAttestation.type, "pending_signature");
-        assert.match(v.evidenceAttestation.description, /New verdict generated/);
+        assert.equal(v.evidenceAttestation.scheme, "rfc4880-detached-openpgp");
+        assert.equal(v.evidenceAttestation.status, "detached_signature_pending");
         assert.equal(existsSync(sigPath), false);
       } finally {
         rmSync(tempDir, { recursive: true, force: true });
@@ -1461,6 +1461,25 @@ test("Story 1 [AC-1.2] invalid actor denied", () => {});
       const gitClean = canAgentExecuteAction("exec", "git", { command: "git clean -fd" });
       assert.equal(gitClean.allowed, false);
       assert.equal(gitClean.rule, "forbiddenActions:destructiveGit");
+    });
+
+    test("auditAgentChanges and verifyGatewayEnforcement fail-closed when git status fails", () => {
+      const tempDir = mkdtempSync(join(tmpdir(), "gov-fail-closed-"));
+      try {
+        // Run audit in an empty non-git directory
+        const audit = auditAgentChanges(tempDir);
+        assert.equal(audit.passed, false);
+        assert.ok(audit.violations.length > 0);
+        assert.match(audit.violations[0], /Fail-Closed/);
+
+        // Run verifyGatewayEnforcement in an empty non-git directory
+        const gw = verifyGatewayEnforcement(tempDir);
+        assert.equal(gw.enforced, false);
+        assert.ok(gw.unloggedFiles.length > 0);
+        assert.match(gw.unloggedFiles[0], /Fail-Closed/);
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
     });
   });
 });

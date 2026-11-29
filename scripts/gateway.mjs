@@ -336,10 +336,11 @@ export function verifyGatewayEnforcement(projectRoot = process.cwd()) {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
-  } catch {
+  } catch (err) {
+    // Fail-Closed: git execution error halts verification
     return {
-      enforced: true,
-      unloggedFiles: [],
+      enforced: false,
+      unloggedFiles: [`[Fail-Closed] Unable to execute git status: ${err.message || "Git unavailable"}`],
       totalFiles: 0,
       totalLogged: history.length,
     };
