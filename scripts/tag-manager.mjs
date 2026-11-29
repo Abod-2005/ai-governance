@@ -11,6 +11,8 @@
  */
 
 import { execSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { resolveGpgBinary } from "./verdict-engine.mjs";
 
 /**
@@ -181,6 +183,21 @@ export function createSignedUgaritTag(tagName, commitSha, tagMessage, projectRoo
   const escapedMessage = tagMessage.replace(/"/g, '\\"');
 
   try {
+    // Synchronize version inside package.json if present
+    const pkgPath = resolve(projectRoot, "package.json");
+    if (existsSync(pkgPath)) {
+      try {
+        const pkgData = JSON.parse(readFileSync(pkgPath, "utf8"));
+        const cleanVersion = tagName.replace(/^v/, "");
+        if (pkgData.version !== cleanVersion) {
+          pkgData.version = cleanVersion;
+          writeFileSync(pkgPath, JSON.stringify(pkgData, null, 2) + "\n", "utf8");
+        }
+      } catch {
+        // Continue tagging even if package.json update is non-fatal
+      }
+    }
+
     execSync(`git -c gpg.program=${gpgBin} tag -s -f "${tagName}" "${commitSha}" -m "${escapedMessage}"`, {
       cwd: projectRoot,
       encoding: "utf8",
